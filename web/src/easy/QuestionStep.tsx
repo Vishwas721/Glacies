@@ -5,8 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import {
+  usePlaceEffects,
   useResults,
   useRoutes,
+  useRoutesNear,
   useSaveScenario,
   useScenarios,
   useSimulation,
@@ -18,6 +20,7 @@ import { comparableResults, type ResultChoice } from "../compare/results";
 import { duration, isActive } from "../runs/runs";
 import { NatureBadge } from "../ui/Quantity";
 import type { Place } from "./Easy";
+import { byPlace, type Relevant } from "./relevance";
 
 interface Props {
   city: CityDetail;
@@ -32,6 +35,13 @@ export function QuestionStep({ city, place, onAsk, onBack }: Props) {
     () => comparableResults(results.data ?? []).filter((r) => r.latest),
     [results.data],
   );
+  const keys = useMemo(() => ready.map((r) => r.key), [ready]);
+  const effects = usePlaceEffects(city.id, place?.zone ?? null, keys);
+  const threshold = city.accessibility.headline_threshold_min;
+  const sorted = useMemo(
+    () => (effects.data ? byPlace(ready, effects.data.effects, threshold) : null),
+    [ready, effects.data, threshold],
+  );
   return (
     <section className="easy-step" aria-labelledby="question-title">
       <p className="kicker">Step 2 of 3</p>
@@ -40,31 +50,68 @@ export function QuestionStep({ city, place, onAsk, onBack }: Props) {
       </h1>
       <p className="easy-lede">
         {place
-          ? `Pick a change. We'll show what it does for trips from ${place.label}, and for the whole city.`
+          ? `Changes that matter for trips from ${place.label} come first. We'll show what each does there, and for the whole city.`
           : "Pick a change. We'll show what it does for the whole city."}
       </p>
 
       {results.isLoading && <p className="note">Loading the questions already answered…</p>}
-      {ready.length > 0 && (
-        <ul className="questions">
-          {ready.map((r, i) => (
-            <li key={r.key} className="rise" style={{ "--i": i } as React.CSSProperties}>
-              <button type="button" className="question" onClick={() => onAsk(r)}>
-                <span className="q-title">{r.label}</span>
-                <span className="q-meta">Answer ready · run {r.finishedAt}</span>
-                <span className="q-go" aria-hidden="true">
-                  →
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
       {results.data && ready.length === 0 && (
         <p className="note">No questions have been answered yet. Ask your own below.</p>
       )}
+      {place && ready.length > 0 && !sorted && !effects.error && (
+        <p className="note">Checking which answers change trips from {place.label}…</p>
+      )}
 
-      <OwnChange city={city} onAnswer={onAsk} />
+      {place && sorted ? (
+        <>
+          <h2 className="easy-sub">Changes trips from {place.label}</h2>
+          {sorted.relevant.length ? (
+            <Questions
+              items={sorted.relevant.map((r) => ({
+                choice: r.choice,
+                meta: r.says,
+                tone: r.tone,
+              }))}
+              onAsk={onAsk}
+            />
+          ) : (
+            <p className="note">
+              None of the answered questions changes trips from {place.label}. Try a route that
+              serves it below.
+            </p>
+          )}
+          <OwnChange city={city} place={place} onAnswer={onAsk} />
+          {sorted.elsewhere.length > 0 && (
+            <details className="elsewhere">
+              <summary>
+                {sorted.elsewhere.length} other answered question
+                {sorted.elsewhere.length === 1 ? "" : "s"}: they change other parts of the city, not
+                trips from here
+              </summary>
+              <Questions
+                items={sorted.elsewhere.map((choice) => ({
+                  choice,
+                  meta: `No change from here · run ${choice.finishedAt ?? ""}`,
+                }))}
+                onAsk={onAsk}
+              />
+            </details>
+          )}
+        </>
+      ) : (
+        <>
+          {(!place || effects.error) && ready.length > 0 && (
+            <Questions
+              items={ready.map((choice) => ({
+                choice,
+                meta: `Answer ready · run ${choice.finishedAt ?? ""}`,
+              }))}
+              onAsk={onAsk}
+            />
+          )}
+          <OwnChange city={city} place={place} onAnswer={onAsk} />
+        </>
+      )}
 
       <div className="easy-actions">
         <button type="button" className="link" onClick={onBack}>
@@ -72,6 +119,34 @@ export function QuestionStep({ city, place, onAsk, onBack }: Props) {
         </button>
       </div>
     </section>
+  );
+}
+
+interface Item {
+  choice: ResultChoice;
+  meta: string;
+  tone?: Relevant["tone"];
+}
+
+function Questions({ items, onAsk }: { items: Item[]; onAsk: (c: ResultChoice) => void }) {
+  return (
+    <ul className="questions">
+      {items.map(({ choice, meta, tone }, i) => (
+        <li key={choice.key} className="rise" style={{ "--i": i } as React.CSSProperties}>
+          <button
+            type="button"
+            className={tone ? `question tone-${tone}` : "question"}
+            onClick={() => onAsk(choice)}
+          >
+            <span className="q-title">{choice.label}</span>
+            <span className="q-meta">{meta}</span>
+            <span className="q-go" aria-hidden="true">
+              →
+            </span>
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -98,9 +173,21 @@ const slug = (text: string) =>
 const routeName = (r: RouteSummary) => r.short_name ?? r.long_name ?? r.route_id;
 
 /** One route, one change, run through the whole model. */
-function OwnChange({ city, onAnswer }: { city: CityDetail; onAnswer: Props["onAsk"] }) {
+/** Bus routes to suggest for a place: the busiest calling within walking distance. */
+const NEARBY = 6;
+
+function OwnChange(props: { city: CityDetail; place: Place | null; onAnswer: Props["onAsk"] }) {
+  const { city, place, onAnswer } = props;
   const cityId = city.id;
   const routes = useRoutes(cityId);
+  const near = useRoutesNear(cityId, place?.at ?? null);
+  const nearby = useMemo(
+    () =>
+      (near.data?.routes ?? [])
+        .filter((r) => r.mode === "bus" && r.window_trips > 0)
+        .slice(0, NEARBY),
+    [near.data],
+  );
   const scenarios = useScenarios(cityId);
   const simulations = useSimulations(cityId);
   const save = useSaveScenario(cityId);
@@ -167,14 +254,39 @@ function OwnChange({ city, onAnswer }: { city: CityDetail; onAnswer: Props["onAs
 
   const error = save.error ?? start.error;
   return (
-    <details className="own" open={running !== null || undefined}>
-      <summary>Or ask your own: change one bus route</summary>
+    <details className="own" open={running !== null || place !== null || undefined}>
+      <summary>
+        {place
+          ? `Ask your own: change a bus route that serves ${place.label}`
+          : "Or ask your own: change one bus route"}
+      </summary>
       {running ? (
         <RunProgress id={running.id} title={running.title} onDone={onAnswer} />
       ) : (
         <div className="own-body">
+          {place && nearby.length > 0 && !route && (
+            <div className="nearby">
+              <p className="plain">Buses that stop within a short walk:</p>
+              <ul className="nearby-list">
+                {nearby.map((r) => (
+                  <li key={r.route_idx}>
+                    <button type="button" className="route-chip" onClick={() => setRoute(r)}>
+                      <strong>{routeName(r)}</strong>
+                      <span className="muted">
+                        {r.window_trips} trips in the morning
+                        {r.near_m ? ` · ${Math.round(r.near_m)} m away` : ""}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {place && near.data && nearby.length === 0 && (
+            <p className="note">No bus stops within a short walk of {place.label}.</p>
+          )}
           <label className="field">
-            <span>Bus route</span>
+            <span>{place && nearby.length > 0 ? "Or any other bus route" : "Bus route"}</span>
             {route ? (
               <span className="chosen">
                 <strong>{routeName(route)}</strong> {route.long_name}
