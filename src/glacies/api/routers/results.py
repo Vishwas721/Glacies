@@ -8,6 +8,7 @@ zone table. Everything here is Simulated except the zone population and capaciti
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 from dataclasses import dataclass
@@ -15,7 +16,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import polars as pl
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from glacies.api.deps import City, CityDep, SettingsDep
@@ -26,7 +27,7 @@ from glacies.cities import load_assignment
 from glacies.config import Settings
 from glacies.jobs.child import COMPARISON
 from glacies.provenance import DataNature
-from glacies.routing.network import clock
+from glacies.routing.network import RouterError, clock, parse_clock
 from glacies.scenario.compare import BASELINE
 from glacies.scenario.runner import RUN_NAME, RunRecord
 
@@ -435,6 +436,116 @@ def flows(settings: Settings, city: City, result: Result) -> Flows:
     )
 
 
+# --- vehicles moving ----------------------------------------------------------------------
+
+MAX_VEHICLE_WINDOW_S = 3 * 3600  # about 8,000 trips and 250,000 stop calls per hour
+
+
+class Vehicles(Labelled):
+    """Every trip on the road in the window, as a path with its timetable times.
+
+    Trip ``i``'s points are ``offsets[i]`` to ``offsets[i + 1]`` (exclusive) of ``lon``, ``lat``
+    and ``t``. A stop with a dwell has two points, arrival and departure, so vehicles wait there.
+    """
+
+    window: tuple[str, str]
+    mode: list[str]
+    route: list[str]
+    offsets: list[int]
+    lon: list[float]
+    lat: list[float]
+    t: list[int]
+
+
+def _vehicle_points(result: Result, lo: int, hi: int) -> pl.DataFrame:
+    transit = result.transit
+    calls = query(
+        """
+        WITH st AS (
+            SELECT trip_idx, position, stop_idx, arrival, departure
+            FROM read_parquet($stop_times)
+        ), active AS (
+            SELECT trip_idx FROM st GROUP BY trip_idx
+            HAVING min(departure) < $hi AND max(arrival) > $lo
+        )
+        SELECT st.trip_idx, st.position, st.arrival, st.departure,
+               round(s.lon, 5) AS lon, round(s.lat, 5) AS lat,
+               r.mode, coalesce(r.short_name, r.route_number, r.source_route_id) AS route
+        FROM st
+        JOIN active USING (trip_idx)
+        JOIN read_parquet($trips) t USING (trip_idx)
+        JOIN read_parquet($routes) r USING (route_idx)
+        JOIN read_parquet($stops) s USING (stop_idx)
+        """,
+        {
+            "stop_times": str(transit / "stop_times.parquet"),
+            "trips": str(transit / "trips.parquet"),
+            "routes": str(transit / "routes.parquet"),
+            "stops": str(transit / "stops.parquet"),
+            "lo": lo,
+            "hi": hi,
+        },
+    )
+    keep = ["trip_idx", "position", "lon", "lat", "mode", "route"]
+    arrive = calls.select(*keep, pl.col("arrival").alias("t"), pl.lit(0).alias("at"))
+    leave = calls.filter(pl.col("departure") > pl.col("arrival")).select(
+        *keep, pl.col("departure").alias("t"), pl.lit(1).alias("at")
+    )
+    return pl.concat([arrive, leave]).sort("trip_idx", "position", "at")
+
+
+def _vehicles(result: Result, lo: int, hi: int) -> bytes:
+    points = _vehicle_points(result, lo, hi)
+    trips = points.group_by("trip_idx", maintain_order=True).agg(
+        pl.len().alias("n"), pl.col("mode").first(), pl.col("route").first()
+    )
+    body = Vehicles(
+        fields={
+            "t": field(
+                DataNature.OBSERVED,
+                "Timetabled arrival and departure at each stop (a scenario's added or "
+                "respaced trips are Assumed).",
+                "s",
+            ),
+            "lon": field(ASSUMED, "Vehicles move in straight lines between stops.", "deg"),
+            "lat": field(ASSUMED, "Vehicles move in straight lines between stops.", "deg"),
+            "offsets": field(ASSUMED, "Index of each trip's first point.", "index"),
+        },
+        window=(clock(lo), clock(hi)),
+        mode=trips["mode"].to_list(),
+        route=trips["route"].to_list(),
+        offsets=[0, *trips["n"].cum_sum().to_list()],
+        lon=points["lon"].to_list(),
+        lat=points["lat"].to_list(),
+        t=points["t"].cast(pl.Int64).to_list(),
+    )
+    return body.model_dump_json().encode()
+
+
+def _vehicles_gzip(result: Result, lo: int, hi: int) -> tuple[bytes, bytes]:
+    raw = _vehicles(result, lo, hi)
+    return raw, gzip.compress(raw, compresslevel=6, mtime=0)
+
+
+def vehicles(result: Result, start: str, end: str) -> tuple[bytes, bytes]:
+    """The body, plain and gzipped, made once per network and window: validating a quarter
+    of a million points took a second and gzip at the middleware's level 9 three more."""
+    try:
+        lo, hi = parse_clock(start), parse_clock(end)
+    except RouterError as exc:
+        raise HTTPException(422, str(exc)) from None
+    if not 0 < hi - lo <= MAX_VEHICLE_WINDOW_S:
+        raise HTTPException(422, "end must be after start, at most 3 hours later")
+    stop_times = result.transit / "stop_times.parquet"
+    if not stop_times.is_file():
+        raise HTTPException(404, f"{result.ref} has no transit network")
+    return _memo.get(
+        ("vehicles", str(result.transit), lo, hi),
+        [stop_times],
+        lambda: _vehicles_gzip(result, lo, hi),
+    )
+
+
 # --- what changed ------------------------------------------------------------------------
 
 Coord = tuple[float, float]
@@ -681,6 +792,23 @@ def get_reach(
 @router.get("/crowding", response_model=Crowding)
 def get_crowding(city: CityDep, result: str, settings: SettingsDep) -> Crowding:
     return crowding(settings, city, resolve(city, result))
+
+
+@router.get("/vehicles", response_model=Vehicles)
+def get_vehicles(
+    request: Request,
+    city: CityDep,
+    result: str,
+    start: Annotated[str, Query(description="HH:MM.")] = "08:00",
+    end: Annotated[str, Query(description="HH:MM, exclusive; at most 3 h after start.")] = "09:00",
+) -> Vehicles:
+    """Buses and trains on the road in the window, for animating them on the map."""
+    raw, packed = vehicles(resolve(city, result), start, end)
+    if "gzip" in request.headers.get("accept-encoding", ""):
+        # The middleware passes a response that already has a Content-Encoding through.
+        headers = {"Content-Encoding": "gzip", "Vary": "Accept-Encoding"}
+        return Response(packed, media_type="application/json", headers=headers)  # type: ignore[return-value]
+    return Response(raw, media_type="application/json")  # type: ignore[return-value]
 
 
 @router.get("/flows", response_model=Flows)
