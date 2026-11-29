@@ -308,6 +308,17 @@ export interface Reach extends Labelled {
   minutes: number[];
 }
 
+/** Trips on the road in a window; trip i's points are offsets[i] to offsets[i + 1]. */
+export interface Vehicles extends Labelled {
+  window: [string, string];
+  mode: string[];
+  route: string[];
+  offsets: number[];
+  lon: number[];
+  lat: number[];
+  t: number[];
+}
+
 /** What one result changes for trips from one zone, against the baseline. */
 export interface PlaceEffect {
   key: string;
