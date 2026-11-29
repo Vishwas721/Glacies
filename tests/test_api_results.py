@@ -222,3 +222,41 @@ def test_effects_say_what_each_result_changes_from_one_zone(city_dir: Path) -> N
     assert client.get(url, params={"zone": "nowhere", "keys": KEY_SAME}).status_code == 404
     assert client.get(url, params={"zone": "cell-a", "keys": "c" * 64}).status_code == 404
     assert client.get(url, params={"zone": "cell-a", "keys": ""}).status_code == 422
+
+
+def test_vehicles_are_trips_on_the_road_with_their_timetable(city_dir: Path) -> None:
+    """Toyville's R1 runs A (08:00) -> B (arrive 08:03, leave 08:03:30) -> C (08:06), again at
+    08:10; the metro runs P1 23:58 -> D 24:05."""
+    client = TestClient(create_app(Settings()))
+
+    body = client.get(f"{URL}/vehicles").json()  # default 08:00-09:00
+    late = client.get(f"{URL}/vehicles", params={"start": "08:07", "end": "09:00"}).json()
+    night = client.get(f"{URL}/vehicles", params={"start": "23:00", "end": "24:30"}).json()
+
+    assert body["window"] == ["08:00", "09:00"]
+    assert (body["mode"], body["route"], body["offsets"]) == (
+        ["bus", "bus"],
+        ["10", "10"],
+        [0, 4, 8],
+    )
+    first = [hm(c) for c in ("08:00", "08:03")] + [hm("08:03") + 30, hm("08:06")]
+    assert body["t"][:4] == first  # the dwell at B is two points
+    assert body["lon"][1] == body["lon"][2] == 77.03  # waiting at B
+    assert len(late["mode"]) == 1  # the 08:00 trip is over by 08:07
+    assert (night["mode"], night["t"][-1]) == (["metro"], hm("24:05"))
+    assert_labelled(body)
+
+
+def test_vehicles_are_gzipped_once_and_windows_are_bounded(city_dir: Path) -> None:
+    client = TestClient(create_app(Settings()))
+
+    packed = client.get(f"{URL}/vehicles", headers={"Accept-Encoding": "gzip"})
+    plain = client.get(f"{URL}/vehicles", headers={"Accept-Encoding": "identity"})
+
+    assert packed.headers["content-encoding"] == "gzip"
+    assert "content-encoding" not in plain.headers
+    assert packed.json() == plain.json()
+    for start, end in (("08:00", "11:01"), ("09:00", "08:00"), ("8am", "09:00")):
+        response = client.get(f"{URL}/vehicles", params={"start": start, "end": end})
+        assert response.status_code == 422
+    assert client.get(f"/api/cities/toyville/results/{'e' * 64}/vehicles").status_code == 404

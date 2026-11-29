@@ -24,6 +24,8 @@ import { changesLayer, deltaZoneLayer, GAIN, LOSS } from "../compare/layers";
 import { comparableResults, type ResultChoice } from "../compare/results";
 import { INK, toCss, viridis } from "../map/colours";
 import { type Focus, MapView } from "../map/MapView";
+import { VehicleClock } from "../map/VehicleClock";
+import { useMovingVehicles } from "../map/vehicleLayers";
 import { matches, PHONE } from "../shell/media";
 import { PageLink, ThemeToggle, Wordmark } from "../ui/chrome";
 import { useTheme } from "../ui/theme";
@@ -294,6 +296,11 @@ function EasyView({ city }: { city: CityDetail }) {
     changes.data,
   ]);
 
+  // Buses and trains from the timetable: the baseline's, or the answered scenario's own.
+  const [moving, setMoving] = useState(true);
+  const vehicles = useMovingVehicles(city.id, answering ? question.key : "baseline", theme, moving);
+  const shown = useMemo(() => [...layers, ...vehicles.layers], [layers, vehicles.layers]);
+
   const attribution = `Data: ${[...new Set(city.sources.map((s) => `${s.source} (${s.license})`))].join(", ")}`;
   const access = useMemo(() => {
     const a = baseAccess.data;
@@ -314,7 +321,7 @@ function EasyView({ city }: { city: CityDetail }) {
       <div className="easy-map">
         <MapView
           bbox={city.bbox}
-          layers={layers}
+          layers={shown}
           attribution={attribution}
           plain
           focus={focus}
@@ -371,7 +378,16 @@ function EasyView({ city }: { city: CityDetail }) {
         )}
       </main>
 
-      <MapKey step={step} place={place} answering={answering} />
+      <div className="easy-corner">
+        {moving ? (
+          <VehicleClock v={vehicles} onClose={() => setMoving(false)} />
+        ) : (
+          <button type="button" className="vehicle-show" onClick={() => setMoving(true)}>
+            Show buses and trains moving
+          </button>
+        )}
+        <MapKey step={step} place={place} answering={answering} />
+      </div>
     </div>
   );
 }

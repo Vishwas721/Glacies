@@ -373,3 +373,98 @@
     right: 8px;
   }
 }
+
+/* Moving buses and trains: the clock. */
+.vehicle-clock {
+  display: grid;
+  gap: 6px;
+  max-width: 340px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink-1) 94%, transparent);
+  box-shadow: var(--shadow);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.vehicle-clock:empty {
+  display: none;
+}
+
+.vc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.vc-time {
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 650;
+  color: var(--text);
+  min-width: 4.5ch;
+}
+
+.vehicle-clock button {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--ink-2);
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.vehicle-clock button.on,
+.vehicle-clock button:hover {
+  border-color: var(--ice);
+  color: var(--text);
+}
+
+.vc-speeds {
+  display: flex;
+  gap: 4px;
+}
+
+.vc-close {
+  margin-left: auto;
+}
+
+.vc-note {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.vc-note .swatch {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  vertical-align: -1px;
+}
+
+.vc-note .swatch.bus {
+  background: rgb(255 176 46);
+}
+
+.vc-note .swatch.metro {
+  background: conic-gradient(rgb(156 64 196) 0 33%, rgb(36 168 84) 0 66%, rgb(242 200 24) 0);
+}
+
+.vehicle-show {
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink-1) 94%, transparent);
+  box-shadow: var(--shadow);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.pro-vehicles {
+  position: absolute;
+  right: 12px;
+  bottom: 30px;
+  z-index: 2;
+}

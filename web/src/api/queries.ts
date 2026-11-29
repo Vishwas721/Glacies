@@ -23,6 +23,7 @@ import type {
   ScenarioSummary,
   Simulation,
   StopCollection,
+  Vehicles,
   Zones,
 } from "./types";
 
@@ -256,6 +257,15 @@ export const useFlows = (city: string, ref: string, enabled: boolean) =>
     queryKey: ["flows", city, ref],
     queryFn: () => api<Flows>(result(city, ref, "flows")),
     enabled,
+    ...forever,
+  });
+
+/** Buses and trains on the road 08:00-09:00 on the baseline or a scenario's timetable. */
+export const useVehicles = (city: string, ref: string | null) =>
+  useQuery({
+    queryKey: ["vehicles", city, ref],
+    queryFn: () => api<Vehicles>(result(city, ref!, "vehicles")),
+    enabled: ref !== null,
     ...forever,
   });
 

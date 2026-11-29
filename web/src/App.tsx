@@ -78,6 +78,8 @@ import { matches, NARROW, PHONE, useMedia } from "./shell/media";
 import { Rail } from "./shell/Rail";
 import { format, formatDelta } from "./ui/format";
 import { useTheme } from "./ui/theme";
+import { VehicleClock } from "./map/VehicleClock";
+import { useMovingVehicles } from "./map/vehicleLayers";
 
 const ZONE_NAME = {
   population: "residents",
@@ -289,6 +291,7 @@ function CityView({ city }: { city: string }) {
   const reliefUsable =
     layers.zones !== "none" && !split && !(view === "change" && layers.zones === "accessibility");
   const relief = layers.relief && reliefUsable;
+  const moving = useMovingVehicles(city, resultRef, theme, layers.vehicles);
   const deckLayers = useMemo(() => {
     const out: Layer[] = [];
     // In relief the network goes first: the zones' near-clear low hexagons still fill the depth
@@ -625,7 +628,7 @@ function CityView({ city }: { city: string }) {
         <section className="map" aria-label="Map">
           <MapView
             bbox={c.bbox}
-            layers={deckLayers}
+            layers={moving.layers.length ? [...deckLayers, ...moving.layers] : deckLayers}
             attribution={attribution}
             onClick={onClick}
             getTooltip={getTooltip}
@@ -676,6 +679,11 @@ function CityView({ city }: { city: string }) {
             relief={relief}
             routeChanges={proposal.length > 0 || (view !== "baseline" && Boolean(changes.data))}
           />
+          {layers.vehicles && (
+            <div className="pro-vehicles">
+              <VehicleClock v={moving} onClose={() => setLayers({ ...layers, vehicles: false })} />
+            </div>
+          )}
         </section>
         <Dock
           tabs={dockTabs}

@@ -77,6 +77,14 @@ export function LayerPanel({ hasResult, state, onChange, percentiles, thresholds
         />{" "}
         Stops
       </label>
+      <label>
+        <input
+          type="checkbox"
+          checked={state.vehicles}
+          onChange={(e) => set({ vehicles: e.target.checked })}
+        />{" "}
+        Buses and trains moving
+      </label>
       <fieldset>
         <legend>Zones</legend>
         {(Object.keys(ZONE_LABELS) as ZoneLayer[]).map((z) => (

@@ -17,6 +17,11 @@ test("landing page to an answer in the Easy view", async ({ page }) => {
     .click();
   await expect(page).toHaveURL(/\/easy/);
 
+  // Buses move on the map from the timetable: Toyville runs route 10 at 08:00 and 08:10.
+  await expect(page.getByRole("group", { name: "Buses and trains moving" })).toContainText(
+    "2 bus trips",
+  );
+
   // 1. A place, and where it reaches.
   await page.getByRole("combobox", { name: "Search a stop or station" }).fill("Stop A");
   await page.getByRole("listbox").getByRole("button", { name: "Stop A" }).click();
