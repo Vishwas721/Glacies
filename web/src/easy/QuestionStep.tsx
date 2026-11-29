@@ -77,12 +77,13 @@ export function QuestionStep({ city, place, onAsk, onBack }: Props) {
           ) : (
             <p className="note">
               None of the answered questions changes trips from {place.label}. Try a route that
-              serves it below.
+              serves it below, or look at what the others do for the city.
             </p>
           )}
           <OwnChange city={city} place={place} onAnswer={onAsk} />
           {sorted.elsewhere.length > 0 && (
-            <details className="elsewhere">
+            // Open when nothing changes trips from here: the page would otherwise offer nothing.
+            <details className="elsewhere" open={sorted.relevant.length === 0 || undefined}>
               <summary>
                 {sorted.elsewhere.length} other answered question
                 {sorted.elsewhere.length === 1 ? "" : "s"}: they change other parts of the city, not
