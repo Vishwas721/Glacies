@@ -722,11 +722,24 @@
 
 /* ---------- Map key ---------- */
 
-.easy-key {
+/* Bottom right of the map: the vehicle clock above the key. */
+.easy-corner {
   position: absolute;
   z-index: 3;
   right: 16px;
   bottom: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.easy-corner > * {
+  pointer-events: auto;
+}
+
+.easy-key {
   display: grid;
   gap: 6px;
   padding: 12px 14px;
@@ -817,7 +830,7 @@
     font-size: 42px;
   }
 
-  .easy-key {
+  .easy-corner {
     top: 66px;
     bottom: auto;
     right: 10px;
