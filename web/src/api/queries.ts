@@ -14,6 +14,7 @@ import type {
   MetricRow,
   ResultSummary,
   Network,
+  PlaceEffects,
   Reach,
   RouteDetail,
   RouteList,
@@ -48,6 +49,16 @@ export const useRoutes = (city: string) =>
   useQuery({
     queryKey: ["routes", city],
     queryFn: () => api<RouteList>(`${base(city)}/routes`),
+    ...forever,
+  });
+
+/** Routes calling within 800 m of a point, busiest first; null: nothing asked. */
+export const useRoutesNear = (city: string, at: readonly [number, number] | null) =>
+  useQuery({
+    queryKey: ["routes-near", city, at?.[0], at?.[1]],
+    queryFn: () =>
+      api<RouteList>(`${base(city)}/routes?near=${at![0].toFixed(5)},${at![1].toFixed(5)}`),
+    enabled: at !== null,
     ...forever,
   });
 
@@ -208,6 +219,18 @@ export const useChanges = (city: string, ref: string | null) =>
     queryKey: ["changes", city, ref],
     queryFn: () => api<Changes>(result(city, ref!, "changes")),
     enabled: ref !== null,
+    ...forever,
+  });
+
+/** What each result changes for trips from one zone; results never change once written. */
+export const usePlaceEffects = (city: string, zone: string | null, keys: string[]) =>
+  useQuery({
+    queryKey: ["effects", city, zone, keys],
+    queryFn: () =>
+      api<PlaceEffects>(
+        `${base(city)}/results/effects?zone=${encodeURIComponent(zone!)}&keys=${keys.join(",")}`,
+      ),
+    enabled: zone !== null && keys.length > 0,
     ...forever,
   });
 

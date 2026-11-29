@@ -51,6 +51,8 @@ export interface RouteSummary {
   patterns: number;
   trips: number;
   window_trips: number;
+  /** With ?near: straight-line metres to the route's closest stop. */
+  near_m?: number | null;
 }
 
 export interface RouteList extends Labelled {
@@ -304,6 +306,26 @@ export interface Reach extends Labelled {
   percentile: number;
   h3_cell: string[];
   minutes: number[];
+}
+
+/** What one result changes for trips from one zone, against the baseline. */
+export interface PlaceEffect {
+  key: string;
+  faster: number;
+  slower: number;
+  reached: number;
+  lost: number;
+  within_gained: number;
+  within_lost: number;
+  median_change_min: number | null;
+}
+
+export interface PlaceEffects extends Labelled {
+  zone: string;
+  percentile: number;
+  threshold_min: number;
+  min_change_min: number;
+  effects: PlaceEffect[];
 }
 
 export interface Checks extends Labelled {
