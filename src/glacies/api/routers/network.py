@@ -11,6 +11,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Annotated, Literal
 
+import numpy as np
 import polars as pl
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -56,6 +57,9 @@ class RouteSummary(BaseModel):
     patterns: int
     trips: int
     window_trips: int
+    near_m: float | None = Field(
+        default=None, description="With ?near: straight-line metres to its closest stop."
+    )
 
 
 class RouteList(Labelled):
@@ -152,12 +156,45 @@ def _transit_files(city: City) -> list[Path]:
     return [city.data / "transit" / "manifest.json"]
 
 
+def _route_stops(city: City) -> pl.DataFrame:
+    """route_idx, lon, lat of every stop each route calls at (any pattern)."""
+    return query(
+        """
+        SELECT DISTINCT p.route_idx, s.lon, s.lat
+        FROM read_parquet($pattern_stops) ps
+        JOIN read_parquet($patterns) p USING (pattern_idx)
+        JOIN read_parquet($stops) s USING (stop_idx)
+        ORDER BY p.route_idx, s.lon, s.lat
+        """,
+        {
+            "pattern_stops": _transit(city, "pattern_stops"),
+            "patterns": _transit(city, "patterns"),
+            "stops": _transit(city, "stops"),
+        },
+    )
+
+
+def _near(text: str) -> Coord:
+    try:
+        lon, lat = (float(v) for v in text.split(","))
+    except ValueError:
+        raise HTTPException(422, "near must be lon,lat") from None
+    if not (-180 <= lon <= 180 and -90 <= lat <= 90):
+        raise HTTPException(422, "near must be lon,lat in degrees")
+    return lon, lat
+
+
 @router.get("/routes", response_model=RouteList)
 def list_routes(
     city: CityDep,
     mode: Annotated[str | None, Query(description="Only routes of this mode.")] = None,
     start: StartQuery = None,
     end: EndQuery = None,
+    near: Annotated[
+        str | None,
+        Query(description="lon,lat: only routes calling within radius_m, busiest first."),
+    ] = None,
+    radius_m: Annotated[float, Query(gt=0, le=5000)] = 800.0,
 ) -> RouteList:
     lo, hi = _window(city, start, end)
     table = _memo.get(
@@ -165,8 +202,29 @@ def list_routes(
     )
     if mode is not None:
         table = table.filter(pl.col("mode") == mode)
+    fields = _route_fields()
+    if near is not None:
+        lon, lat = _near(near)
+        calls = _memo.get(
+            ("route_stops", str(city.data)), _transit_files(city), lambda: _route_stops(city)
+        )
+        # Equirectangular metres: exact enough within a few kilometres.
+        dx = (pl.col("lon") - lon) * 111_320 * float(np.cos(np.radians(lat)))
+        dy = (pl.col("lat") - lat) * 110_540
+        closest = (
+            calls.with_columns((dx**2 + dy**2).sqrt().alias("near_m"))
+            .filter(pl.col("near_m") <= radius_m)
+            .group_by("route_idx")
+            .agg(pl.col("near_m").min().round(0))
+        )
+        table = table.join(closest, on="route_idx").sort(
+            ["window_trips", "near_m", "route_idx"], descending=[True, False, False]
+        )
+        fields["near_m"] = field(
+            DataNature.ASSUMED, "Straight-line distance to the route's closest stop.", "m"
+        )
     return RouteList(
-        fields=_route_fields(),
+        fields=fields,
         window=Window(start=clock(lo), end=clock(hi)),
         routes=[RouteSummary.model_validate(row) for row in table.iter_rows(named=True)],
     )
