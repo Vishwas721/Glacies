@@ -24,7 +24,12 @@ test("landing page to an answer in the Easy view", async ({ page }) => {
   await expect(page.getByLabel("Map key")).toContainText("Door to door");
   await page.getByRole("button", { name: /Next: ask a what-if/ }).click();
 
-  // 2. A question already answered.
+  // 2. A question already answered. On Toyville it changes no trip from Stop A, so it is listed
+  // with the others, and the route that serves Stop A is offered for a question of one's own.
+  await expect(
+    page.getByText("None of the answered questions changes trips from Stop A"),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^10 2 trips in the morning/ })).toBeVisible();
   await page.getByRole("button", { name: /Route 10 twice as often/ }).click();
 
   // 3. The answer, for the place and the city, labelled.

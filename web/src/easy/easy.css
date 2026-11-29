@@ -400,6 +400,86 @@
   color: var(--ice);
 }
 
+.easy-sub {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--text-2);
+}
+
+/* A question that changes trips from the place: a stripe says which way. */
+.question.tone-worse {
+  box-shadow: inset 3px 0 0 var(--loss);
+}
+
+.question.tone-better {
+  box-shadow: inset 3px 0 0 var(--gain);
+}
+
+.question.tone-mixed {
+  box-shadow: inset 3px 0 0 var(--text-3);
+}
+
+.question[class*="tone-"] .q-meta {
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.elsewhere {
+  margin: 18px 0 0;
+}
+
+.elsewhere summary {
+  padding: 8px 0;
+  font-size: 13px;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.elsewhere .questions {
+  margin-top: 8px;
+  opacity: 0.8;
+}
+
+.nearby {
+  display: grid;
+  gap: 8px;
+}
+
+.nearby .plain {
+  margin: 0;
+}
+
+.nearby-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route-chip {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  text-align: left;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  transition: border-color 200ms var(--ease);
+}
+
+.route-chip:hover {
+  border-color: var(--ice);
+}
+
+.route-chip .muted {
+  font-size: 11px;
+  color: var(--text-3);
+}
+
 .own {
   border: 1px dashed var(--line-strong);
   border-radius: 14px;

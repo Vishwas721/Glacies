@@ -185,3 +185,15 @@ def test_large_layers_are_gzipped(client: TestClient) -> None:
     response = client.get("/api/cities/toyville/stops", headers={"Accept-Encoding": "gzip"})
 
     assert response.headers["content-encoding"] == "gzip"
+
+
+def test_routes_near_a_point_are_those_calling_within_the_radius(client: TestClient) -> None:
+    at_a = client.get("/api/cities/toyville/routes", params={"near": "77.02,12.02"}).json()
+    at_d = client.get(
+        "/api/cities/toyville/routes", params={"near": "77.05,12.05", "radius_m": 200}
+    ).json()
+
+    assert [(r["route_id"], r["near_m"]) for r in at_a["routes"]] == [("R1", 0.0)]
+    assert [r["route_id"] for r in at_d["routes"]] == ["R3"]  # stop D; A to C are 1.5 km apart
+    assert_labelled(at_a)
+    assert client.get("/api/cities/toyville/routes", params={"near": "x"}).status_code == 422

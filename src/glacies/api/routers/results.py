@@ -706,6 +706,123 @@ class ResultSummary(BaseModel):
     compared: bool = Field(description="A comparison with the baseline was written.")
 
 
+class PlaceEffect(BaseModel):
+    key: str
+    faster: int = Field(description="Destinations reached at least min_change_min sooner.")
+    slower: int = Field(description="Destinations reached at least min_change_min later.")
+    reached: int = Field(description="Destinations newly reached within the matrix's limit.")
+    lost: int = Field(description="Destinations no longer reached within the limit.")
+    within_gained: int = Field(description="Destinations newly within threshold_min.")
+    within_lost: int = Field(description="Destinations no longer within threshold_min.")
+    median_change_min: float | None = Field(
+        description="Median change over the faster and slower destinations; None if none."
+    )
+
+
+class PlaceEffects(Labelled):
+    """What each result changes for trips from one zone, against the baseline."""
+
+    zone: str
+    percentile: int
+    threshold_min: int
+    min_change_min: float
+    effects: list[PlaceEffect]
+
+
+MIN_CHANGE_MIN = 1.0  # smaller changes are departure-sampling noise, not a change of service
+
+
+def _origin(city: City, zone: str) -> int:
+    found = query(
+        "SELECT zone_idx FROM read_parquet($zones) WHERE h3_cell = $zone",
+        {"zones": str(city.data / "zones" / "zones.parquet"), "zone": zone},
+    )
+    if found.is_empty():
+        raise HTTPException(404, f"no zone {zone!r}")
+    return int(found["zone_idx"][0])
+
+
+def place_effect(
+    base: Result, other: Result, origin: int, column: str, threshold_s: int
+) -> PlaceEffect:
+    for r in (base, other):
+        if not (r.tt_matrix / "manifest.json").is_file():
+            raise HTTPException(404, f"{r.ref} has no travel-time matrix")
+    row = query(
+        f"""
+        WITH a AS (
+            SELECT dest_zone, CAST({column} AS INTEGER) AS s FROM read_parquet($a)
+            WHERE origin_zone = $origin AND {column} IS NOT NULL
+        ), b AS (
+            SELECT dest_zone, CAST({column} AS INTEGER) AS s FROM read_parquet($b)
+            WHERE origin_zone = $origin AND {column} IS NOT NULL
+        ), j AS (
+            SELECT a.s AS sa, b.s AS sb, (b.s - a.s) / 60.0 AS d
+            FROM a FULL JOIN b USING (dest_zone)
+        )
+        SELECT
+            count(*) FILTER (WHERE d <= -$min) AS faster,
+            count(*) FILTER (WHERE d >= $min) AS slower,
+            count(*) FILTER (WHERE sa IS NULL) AS reached,
+            count(*) FILTER (WHERE sb IS NULL) AS lost,
+            count(*) FILTER (WHERE sb <= $t AND (sa IS NULL OR sa > $t)) AS within_gained,
+            count(*) FILTER (WHERE sa <= $t AND (sb IS NULL OR sb > $t)) AS within_lost,
+            median(d) FILTER (WHERE abs(d) >= $min) AS median_change_min
+        FROM j
+        """,
+        {
+            "a": str(base.tt_matrix / "*.parquet"),
+            "b": str(other.tt_matrix / "*.parquet"),
+            "origin": origin,
+            "min": MIN_CHANGE_MIN,
+            "t": threshold_s,
+        },
+    ).row(0, named=True)
+    median = row["median_change_min"]
+    return PlaceEffect(
+        key=other.ref,
+        **{k: int(v) for k, v in row.items() if k != "median_change_min"},
+        median_change_min=None if median is None else round(float(median), 1),
+    )
+
+
+@listing.get("/effects", response_model=PlaceEffects)
+def get_effects(
+    city: CityDep,
+    zone: Annotated[str, Query(description="The origin zone's H3 cell.")],
+    keys: Annotated[str, Query(description="Result keys, comma-separated (at most 50).")],
+) -> PlaceEffects:
+    """For trips from one zone: what each result changes against the baseline, at the
+    headline percentile and threshold. The Easy view uses it to sort questions by place."""
+    refs = [k for k in keys.split(",") if k]
+    if not refs or len(refs) > 50:
+        raise HTTPException(422, "give 1 to 50 result keys")
+    s = city.config.accessibility
+    p, t = s.headline_percentile, s.headline_threshold_min
+    origin = _origin(city, zone)
+    base = resolve(city, BASELINE)
+    effects = [place_effect(base, resolve(city, k), origin, f"p{int(p)}_s", t * 60) for k in refs]
+    return PlaceEffects(
+        fields={
+            "faster": field(SIM, "Destinations reached sooner from this zone.", "zones"),
+            "slower": field(SIM, "Destinations reached later from this zone.", "zones"),
+            "reached": field(SIM, "Destinations newly reached within the limit.", "zones"),
+            "lost": field(SIM, "Destinations no longer reached within the limit.", "zones"),
+            "within_gained": field(SIM, "Destinations newly within threshold_min.", "zones"),
+            "within_lost": field(SIM, "Destinations no longer within threshold_min.", "zones"),
+            "percentile": field(ASSUMED, "Percentile over departure times.", "%"),
+            "threshold_min": field(ASSUMED, "Travel-time threshold.", "min"),
+            "median_change_min": field(SIM, "Typical change in door-to-door time.", "minutes"),
+            "min_change_min": field(ASSUMED, "Smaller changes are not counted.", "minutes"),
+        },
+        zone=zone,
+        percentile=p,
+        threshold_min=t,
+        min_change_min=MIN_CHANGE_MIN,
+        effects=effects,
+    )
+
+
 @listing.get("", response_model=list[ResultSummary])
 def list_results(city: CityDep) -> list[ResultSummary]:
     """Scenario results on disk, newest first: the cache is the record of what was run, so

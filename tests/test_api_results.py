@@ -160,3 +160,65 @@ def test_reach_lists_one_zones_destinations_nearest_first(city_dir: Path) -> Non
     assert (
         client.get(f"{URL}/reach", params={"zone": "cell-a", "percentile": 60}).status_code == 422
     )
+
+
+KEY_SLOWER, KEY_SAME = "a" * 64, "b" * 64
+
+
+def write_effects(city_dir: Path) -> None:
+    """Baseline from zone 0: itself, cell-b at 121.7 min, cell-c at 10 min. Result A: cell-b
+    100 s sooner (1.7 min), cell-c at 50 min (40 min later, out of 45 min), cell-d newly at
+    20 min. Result B: the baseline matrix again."""
+    write_reach(city_dir)
+    pl.DataFrame(
+        {
+            "zone_idx": pl.Series([0, 1, 2, 3], dtype=pl.UInt32),
+            "h3_cell": ["cell-a", "cell-b", "cell-c", "cell-d"],
+        }
+    ).write_parquet(city_dir / "zones" / "zones.parquet")
+    matrices = {
+        KEY_SLOWER: ([0, 1, 2, 3], [0, 7200, 3000, 1200]),
+        KEY_SAME: ([0, 1, 2], [0, 7300, 600]),
+    }
+    for key, (dests, secs) in matrices.items():
+        folder = city_dir / "results" / key / "tt_matrix"
+        folder.mkdir(parents=True)
+        (folder.parent / "run.json").write_text("{}", encoding="utf-8")
+        p50 = pl.Series(secs, dtype=pl.UInt16)
+        pl.DataFrame(
+            {
+                "origin_zone": pl.Series([0] * len(dests), dtype=pl.UInt32),
+                "dest_zone": pl.Series(dests, dtype=pl.UInt32),
+                "p25_s": p50,
+                "p50_s": p50,
+                "p75_s": p50,
+            }
+        ).write_parquet(folder / "part-00000.parquet")
+        (folder / "manifest.json").write_text("{}", encoding="utf-8")
+
+
+def test_effects_say_what_each_result_changes_from_one_zone(city_dir: Path) -> None:
+    write_effects(city_dir)
+    client = TestClient(create_app(Settings()))
+    url = "/api/cities/toyville/results/effects"
+
+    body = client.get(url, params={"zone": "cell-a", "keys": f"{KEY_SLOWER},{KEY_SAME}"}).json()
+
+    slower, same = body["effects"]
+    assert (body["percentile"], body["threshold_min"], body["min_change_min"]) == (50, 45, 1.0)
+    assert {k: v for k, v in slower.items() if k != "key"} == {
+        "faster": 1,
+        "slower": 1,
+        "reached": 1,
+        "lost": 0,
+        "within_gained": 1,
+        "within_lost": 1,
+        "median_change_min": 19.2,  # of -1.7 and +40
+    }
+    assert same["key"] == KEY_SAME
+    assert (same["faster"], same["slower"], same["reached"], same["lost"]) == (0, 0, 0, 0)
+    assert same["median_change_min"] is None
+    assert_labelled(body)
+    assert client.get(url, params={"zone": "nowhere", "keys": KEY_SAME}).status_code == 404
+    assert client.get(url, params={"zone": "cell-a", "keys": "c" * 64}).status_code == 404
+    assert client.get(url, params={"zone": "cell-a", "keys": ""}).status_code == 422
