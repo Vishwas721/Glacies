@@ -36,7 +36,7 @@ glacies = "glacies.cli:app"
 
 [dependency-groups]
 dev = [
-    "fakeredis>=2.39.0,<2.41",
+    "fakeredis>=2.39.0,<2.42",
     "httpx2>=2.13",
     "mypy>=1.13",
     "pre-commit>=4.0",
